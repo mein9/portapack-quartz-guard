@@ -96,7 +96,13 @@ class QuartzGuardProcessor : public BasebandProcessor {
     float aa_phase[AA_BITS]{};
     uint8_t aa_idx{0};
 
-    // Balanced CFO & FSK deviation accumulators (full packet + split head/tail for chirp)
+    // Balanced CFO & FSK deviation accumulators:
+    // AA kept separate from body halves [0]/[1] so intra-packet chirp compares
+    // strictly symmetric whitened PDU halves (zero Access-Address ISI bias).
+    float aa_sum_pos{0.0f};
+    float aa_sum_neg{0.0f};
+    uint16_t aa_cnt_pos{0};
+    uint16_t aa_cnt_neg{0};
     float cfo_sum_pos[2]{0.0f, 0.0f};
     float cfo_sum_neg[2]{0.0f, 0.0f};
     uint16_t cfo_cnt_pos[2]{0, 0};

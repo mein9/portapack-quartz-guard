@@ -96,6 +96,8 @@ inline void QuartzGuardProcessor::resetToDefaultState() {
     memset(rb_buf, 0, sizeof(rb_buf));
     packet_index = 0;
     bit_index = 0;
+    aa_sum_pos = aa_sum_neg = 0.0f;
+    aa_cnt_pos = aa_cnt_neg = 0;
     cfo_sum_pos[0] = cfo_sum_pos[1] = 0.0f;
     cfo_sum_neg[0] = cfo_sum_neg[1] = 0.0f;
     cfo_cnt_pos[0] = cfo_cnt_pos[1] = 0;
@@ -179,6 +181,8 @@ inline void QuartzGuardProcessor::handleBeginState() {
         access_addr_shift = (access_addr_shift >> 1) | (bitDecision << 31);
 
         if (access_addr_shift == DEFAULT_ACCESS_ADDR) {
+            aa_sum_pos = aa_sum_neg = 0.0f;
+            aa_cnt_pos = aa_cnt_neg = 0;
             cfo_sum_pos[0] = cfo_sum_pos[1] = 0.0f;
             cfo_sum_neg[0] = cfo_sum_neg[1] = 0.0f;
             cfo_cnt_pos[0] = cfo_cnt_pos[1] = 0;
@@ -188,18 +192,18 @@ inline void QuartzGuardProcessor::handleBeginState() {
                 const float ph = aa_phase[(aa_idx + k) & (AA_BITS - 1u)];
                 if (ph > -2.95f && ph < 2.95f) {
                     if ((DEFAULT_ACCESS_ADDR >> k) & 1u) {
-                        cfo_sum_pos[0] += ph;
-                        cfo_cnt_pos[0]++;
+                        aa_sum_pos += ph;
+                        aa_cnt_pos++;
                     } else {
-                        cfo_sum_neg[0] += ph;
-                        cfo_cnt_neg[0]++;
+                        aa_sum_neg += ph;
+                        aa_cnt_neg++;
                     }
                 }
             }
 
-            if (cfo_cnt_pos[0] > 0 && cfo_cnt_neg[0] > 0) {
-                cfo_thresh = 0.5f * ((cfo_sum_pos[0] / static_cast<float>(cfo_cnt_pos[0])) +
-                                     (cfo_sum_neg[0] / static_cast<float>(cfo_cnt_neg[0])));
+            if (aa_cnt_pos > 0 && aa_cnt_neg > 0) {
+                cfo_thresh = 0.5f * ((aa_sum_pos / static_cast<float>(aa_cnt_pos)) +
+                                     (aa_sum_neg / static_cast<float>(aa_cnt_neg)));
             } else {
                 cfo_thresh = 0.0f;
             }
@@ -251,14 +255,14 @@ inline void QuartzGuardProcessor::handlePDUPayloadState(const buffer_c8_t& raw_b
         verify_payload_byte(payload_len, static_cast<ADV_PDU_TYPE>(pdu_type)) == 0) {
         static constexpr float RAD_TO_HZ = 159154.943091895f;  // 1e6 / (2*pi)
 
-        // 1. Full-packet balanced CFO and FSK deviation
-        const uint32_t tot_pos = cfo_cnt_pos[0] + cfo_cnt_pos[1];
-        const uint32_t tot_neg = cfo_cnt_neg[0] + cfo_cnt_neg[1];
+        // 1. Full-packet balanced CFO and FSK deviation (AA + both whitened body halves)
+        const uint32_t tot_pos = aa_cnt_pos + cfo_cnt_pos[0] + cfo_cnt_pos[1];
+        const uint32_t tot_neg = aa_cnt_neg + cfo_cnt_neg[0] + cfo_cnt_neg[1];
         float cfo_rad = 0.0f;
         float dev_rad = 0.0f;
         if (tot_pos > 0 && tot_neg > 0) {
-            const float mean_pos = (cfo_sum_pos[0] + cfo_sum_pos[1]) / static_cast<float>(tot_pos);
-            const float mean_neg = (cfo_sum_neg[0] + cfo_sum_neg[1]) / static_cast<float>(tot_neg);
+            const float mean_pos = (aa_sum_pos + cfo_sum_pos[0] + cfo_sum_pos[1]) / static_cast<float>(tot_pos);
+            const float mean_neg = (aa_sum_neg + cfo_sum_neg[0] + cfo_sum_neg[1]) / static_cast<float>(tot_neg);
             cfo_rad = 0.5f * (mean_pos + mean_neg);
             dev_rad = 0.5f * (mean_pos - mean_neg);
         }

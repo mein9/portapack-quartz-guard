@@ -252,10 +252,13 @@ void QuartzGuardWidget::paint(Painter& painter) {
         row_buf[p++] = ' ';
 
         int plen = static_cast<int>(strlen(ppm_buf));
-        for (int i = 0; i < 6; i++) {
-            row_buf[p++] = (i < plen) ? ppm_buf[i] : ' ';
+        for (int i = 0; i < plen && i < 6; i++) {
+            row_buf[p++] = ppm_buf[i];
         }
         row_buf[p++] = 'p';
+        for (int i = plen; i < 6; i++) {
+            row_buf[p++] = ' ';
+        }
         row_buf[p++] = ' ';
 
         int flen = static_cast<int>(strlen(flg_buf));
@@ -610,12 +613,16 @@ void QuartzGuardView::on_ble_packet(const BlePacketData* packet) {
         auto& d = devices_[idx];
         memcpy(d.mac, packet->macAddress, 6);
 
-        // Instantaneous packet-to-packet jump check
+        // Instantaneous packet-to-packet jump check:
+        // Account for HackRF's small (~2-3 ppm) RFFC5072 LO step when comparing across
+        // different advertising channels so channel hopping never causes false JMP alerts.
         int32_t step = cppm - d.last_cppm;
         if (step < 0) step = -step;
-        if (step > d.max_jump_cppm) d.max_jump_cppm = step;
-
-        const int32_t jump_thresh = (sens_level_ == 0) ? 350 : (sens_level_ == 1 ? 240 : 160);
+        const int32_t base_jmp = (sens_level_ == 0) ? 450 : (sens_level_ == 1 ? 300 : 200);
+        const int32_t jump_thresh = (ch_idx == d.last_ch_idx) ? base_jmp : (base_jmp + 250);
+        if (ch_idx == d.last_ch_idx || step >= jump_thresh) {
+            if (step > d.max_jump_cppm) d.max_jump_cppm = step;
+        }
         if (step >= jump_thresh) {
             if (d.jump_hits < 255) d.jump_hits++;
         }
@@ -661,12 +668,13 @@ void QuartzGuardView::on_ble_packet(const BlePacketData* packet) {
 }
 
 void QuartzGuardView::evaluate_all_scores() {
-    // Sensitivity-scaled thresholds (0=Norm, 1=High, 2=Lab)
-    const int32_t jmp_th  = (sens_level_ == 0) ? 350 : (sens_level_ == 1 ? 240 : 160);  // 3.5 / 2.4 / 1.6 ppm
-    const int32_t jit_th  = (sens_level_ == 0) ? 220 : (sens_level_ == 1 ? 150 : 100);  // 2.2 / 1.5 / 1.0 ppm
-    const int32_t chx_th  = (sens_level_ == 0) ? 260 : (sens_level_ == 1 ? 180 : 120);  // 2.6 / 1.8 / 1.2 ppm
-    const int16_t drf_th  = (sens_level_ == 0) ? 450 : (sens_level_ == 1 ? 320 : 220);  // 4.5 / 3.2 / 2.2 kHz
-    const uint8_t am_th   = (sens_level_ == 0) ? 24  : (sens_level_ == 1 ? 19  : 15);   // 24% / 19% / 15%
+    // Hardware-calibrated 1 MSPS thresholds (0=Norm, 1=High, 2=Lab)
+    // Accounts for HackRF RFFC5072/MAX2837 ~2-3 ppm inter-channel LO step and 4->1 MSPS FIR shaping.
+    const int32_t jmp_th  = (sens_level_ == 0) ? 450  : (sens_level_ == 1 ? 300 : 200);  // 4.5 / 3.0 / 2.0 ppm
+    const int32_t jit_th  = (sens_level_ == 0) ? 280  : (sens_level_ == 1 ? 200 : 130);  // 2.8 / 2.0 / 1.3 ppm
+    const int32_t chx_th  = (sens_level_ == 0) ? 550  : (sens_level_ == 1 ? 400 : 260);  // 5.5 / 4.0 / 2.6 ppm
+    const int16_t drf_th  = (sens_level_ == 0) ? 1100 : (sens_level_ == 1 ? 800 : 550);  // 11.0 / 8.0 / 5.5 kHz
+    const uint8_t am_th   = (sens_level_ == 0) ? 22   : (sens_level_ == 1 ? 17  : 13);   // 22% / 17% / 13%
 
     for (size_t i = 0; i < MAX_DEVICES; i++) {
         auto& d = devices_[i];
@@ -690,9 +698,9 @@ void QuartzGuardView::evaluate_all_scores() {
         // 3. Cross-channel ppm divergence (fixed-Hz shift instead of crystal ppm scaling)
         int32_t max_ch_diff = 0;
         for (int a = 0; a < 3; a++) {
-            if (d.ch_cnt[a] < 2) continue;
+            if (d.ch_cnt[a] < 3) continue;
             for (int b = a + 1; b < 3; b++) {
-                if (d.ch_cnt[b] < 2) continue;
+                if (d.ch_cnt[b] < 3) continue;
                 int32_t diff = d.ch_cppm[a] - d.ch_cppm[b];
                 if (diff < 0) diff = -diff;
                 if (diff > max_ch_diff) max_ch_diff = diff;
@@ -716,8 +724,8 @@ void QuartzGuardView::evaluate_all_scores() {
             score += 20;
         }
 
-        // 6. Abnormal GFSK modulation deviation (out-of-spec software TX)
-        if (d.pkt_count >= 3 && (d.dev_khz < 176 || d.dev_khz > 304)) {
+        // 6. Abnormal GFSK modulation deviation (1 MSPS decimated normal range: 136..276 kHz)
+        if (d.pkt_count >= 3 && (d.dev_khz < 136 || d.dev_khz > 276)) {
             flg |= FLAG_DEV;
             score += 18;
         }
@@ -903,10 +911,18 @@ void QuartzGuardView::update_inspector() {
     format_signed_tenth(chp_buf, sizeof(chp_buf), static_cast<int32_t>(d.chirp_10hz));
     text_l3.set("Dev:" + to_string_dec_int(d.dev_khz) + "k Chp:" + chp_buf + "k AM:" + to_string_dec_uint(d.am_pct) + "%");
 
-    // Line 4: Per-channel CFO comparison + RSSI/packets
+    // Line 4: Compact per-channel CFO comparison + RSSI/packets (<= 29 chars, never clips!)
     std::string l4;
+    int seen_chs = 0;
     for (int c = 0; c < 3; c++) {
-        if (d.ch_cnt[c] > 0) {
+        if (d.ch_cnt[c] > 0) seen_chs++;
+    }
+    for (int c = 0; c < 3; c++) {
+        if (d.ch_cnt[c] == 0) continue;
+        if (seen_chs == 3) {
+            const int32_t rounded = (d.ch_cppm[c] >= 0) ? ((d.ch_cppm[c] + 50) / 100) : ((d.ch_cppm[c] - 50) / 100);
+            l4 += to_string_dec_int(37 + c) + ":" + (rounded >= 0 ? "+" : "") + to_string_dec_int(rounded) + " ";
+        } else {
             char b[12]{};
             format_signed_tenth(b, sizeof(b), d.ch_cppm[c]);
             l4 += "C" + to_string_dec_int(37 + c) + ":" + b + " ";
