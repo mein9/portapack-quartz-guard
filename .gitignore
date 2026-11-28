@@ -1,0 +1,11 @@
+build/
+dist/
+.toolchain/
+mayhem-firmware/
+*.o
+*.elf
+*.bin
+*.map
+*.ppma
+__pycache__/
+*.pyc
