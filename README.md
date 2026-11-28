@@ -5,10 +5,12 @@ A **BLE Physical-Layer Crystal-Spoof & Evasion Detector** — built as **both** 
 While [Quartz Radar](https://github.com/mein9/portapack-quartz-radar) fingerprints BLE devices by their physical quartz crystal frequency offset (CFO), **Quartz Guard** hunts for transmitters actively trying to **hide, randomize, or spoof** their crystal offset using an SDR or custom low-level firmware.
 
 <p align="center">
-  <img src="docs/screenshot-alert.jpg" alt="PortaPack Quartz Guard showing flagged alerts, live CFO sparkline, and forensic readout on Mayhem v2.4.0" width="420">
+  <img src="docs/screenshot-clean.jpg" alt="PortaPack Quartz Guard v0.1.1 — clean real BLE crystals with flat green CFO sparkline" width="360">
+  &nbsp;&nbsp;
+  <img src="docs/screenshot-alert.jpg" alt="PortaPack Quartz Guard — flagged anomaly alerts with orange/red suspicion badges and jitter spikes" width="360">
 </p>
 
-*Running on HackRF + PortaPack Mayhem `v2.4.0` — showing red/orange flagged alerts (`JC` / `CD`), clean green transmitters, live 32-packet CFO sparkline, and bottom physical-layer telemetry (local MAC addresses blurred).*
+*Left (`v0.1.1`): Clean real BLE crystals (`0! / 7 OK`) with a razor-flat green CFO sparkline (`Q:-4.6p`, `J:0.4`, `Max:0.2p`, `37:-5 38:-4 39:-4`). Right: Flagged anomaly state showing red/orange suspicion badges (`JC` / `CD`), jitter excursions on the sparkline, and forensic flag breakdown (local MAC addresses blurred).*
 
 ---
 
